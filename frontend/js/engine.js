@@ -863,15 +863,15 @@
         });
     }
 
-    /* ---------------- 开局库 ---------------- */
+      /* ---------------- 开局库 ---------------- */
 
     // 每行一局标准开局谱：[红1, 黑1, 红2, 黑2, ...]，每步 [fromRow, fromCol, toRow, toCol]
     const OPENING_LINES = [
         [[7, 7, 7, 4], [0, 7, 2, 6], [9, 7, 7, 6], [0, 8, 0, 7]], // 中炮对屏风马：炮二平五 马8进7 马二进三 车9平8
         [[7, 7, 7, 4], [2, 7, 2, 4]],                               // 中炮对顺炮：炮二平五 炮8平5
-        [[6, 2, 5, 2], [0, 7, 2, 6]],                               // 仙人指路对屏风马：兵七进一 马8进7
-        [[6, 2, 5, 2], [2, 1, 2, 4]],                               // 仙人指路对中炮：兵七进一 炮2平5
-        [[9, 1, 7, 2], [0, 7, 2, 6]],                               // 起马局对屏风马：马八进七 马8进7
+        [[6, 2, 5, 2], [2, 1, 2, 2]],                               // 仙人指路·卒底炮：兵七进一 炮2平3
+        [[6, 2, 5, 2], [3, 6, 4, 6]],                               // 仙人指路·对挺卒：兵七进一 卒7进1
+        [[9, 1, 7, 2], [3, 2, 4, 2]],                               // 起马局·挺卒制马：马八进七 卒3进1
         [[9, 6, 7, 4], [0, 7, 2, 6]],                               // 飞相对屏风马：相三进五 马8进7
         [[7, 1, 7, 4], [2, 7, 2, 4]]                                // 红炮八平五对黑炮8平5
     ];
@@ -882,10 +882,9 @@
         for (const line of OPENING_LINES) {
             for (let k = 0; k < line.length; k++) {
                 const key = line.slice(0, k).map((m) => m[0] + "," + m[1] + "," + m[2] + "," + m[3]).join(";");
-                if (!(key in OPENING_BOOK)) {
-                    const mv = line[k];
-                    OPENING_BOOK[key] = { from: { row: mv[0], col: mv[1] }, to: { row: mv[2], col: mv[3] } };
-                }
+                if (!OPENING_BOOK[key]) { OPENING_BOOK[key] = []; }
+                const mv = line[k];
+                OPENING_BOOK[key].push({ from: { row: mv[0], col: mv[1] }, to: { row: mv[2], col: mv[3] } });
             }
         }
     })();
@@ -894,12 +893,15 @@
         const key = game.history.map((h) =>
             h.move.from.row + "," + h.move.from.col + "," + h.move.to.row + "," + h.move.to.col
         ).join(";");
-        const mv = OPENING_BOOK[key];
-        if (!mv) { return null; }
+        const moves = OPENING_BOOK[key];
+        if (!moves || moves.length === 0) { return null; }
         const legal = legalMoves(game.grid, game.turn);
-        const ok = legal.some((m) => m.from.row === mv.from.row && m.from.col === mv.from.col &&
-            m.to.row === mv.to.row && m.to.col === mv.to.col);
-        return ok ? mv : null;
+        const candidates = moves.filter((m) => legal.some((lm) =>
+            lm.from.row === m.from.row && lm.from.col === m.from.col &&
+            lm.to.row === m.to.row && lm.to.col === m.to.col
+        ));
+        if (candidates.length === 0) { return null; }
+        return candidates[Math.floor(Math.random() * candidates.length)];
     }
 
     function aiMove(game, depth) {
