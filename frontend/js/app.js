@@ -28,6 +28,7 @@
         blackClock: document.getElementById("blackClock"),
         newGameBtn: document.getElementById("newGameBtn"),
         undoBtn: document.getElementById("undoBtn"),
+        drawBtn: document.getElementById("drawBtn"),
         pvpBtn: document.getElementById("pvpBtn"),
         aiModeBtn: document.getElementById("aiModeBtn"),
         aiSettings: document.getElementById("aiSettings"),
@@ -78,6 +79,7 @@
         sideDrawer: document.getElementById("sideDrawer"),
         stepCounter: document.getElementById("stepCounter"),
         toolbarUndoBtn: document.getElementById("toolbarUndoBtn"),
+        toolbarDrawBtn: document.getElementById("toolbarDrawBtn"),
         analyzeBtn: document.getElementById("analyzeBtn"),
         hintBtn: document.getElementById("hintBtn"),
         analyzeDialog: document.getElementById("analyzeDialog"),
@@ -163,10 +165,18 @@
                 undoMove();
             }
         });
+        elements.toolbarDrawBtn.addEventListener("click", () => {
+            if (mode === "ROOM") {
+                showToast("联网对战暂不支持求和");
+            } else {
+                drawLocal();
+            }
+        });
         elements.analyzeBtn.addEventListener("click", openAnalyze);
         elements.hintBtn.addEventListener("click", showHint);
         elements.newGameBtn.addEventListener("click", () => createNewGame(false));
         elements.undoBtn.addEventListener("click", undoMove);
+        elements.drawBtn.addEventListener("click", drawLocal);
         elements.pvpBtn.addEventListener("click", () => switchLocalMode("PVP"));
         elements.aiModeBtn.addEventListener("click", () => switchLocalMode("AI"));
         elements.aiResignBtn.addEventListener("click", () => resignLocal(playerSide));
@@ -598,6 +608,24 @@
         setBusy(true);
         try {
             applyGameView(window.XiangqiEngine.resign(state, side));
+        } catch (error) {
+            window.XiangqiSound.error();
+            showToast(error.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function drawLocal() {
+        if (busy || mode !== "LOCAL" || !state || state.status !== "PLAYING") {
+            return;
+        }
+        if (!window.confirm("确认和棋？")) {
+            return;
+        }
+        setBusy(true);
+        try {
+            applyGameView(window.XiangqiEngine.draw(state));
         } catch (error) {
             window.XiangqiSound.error();
             showToast(error.message);
@@ -1204,6 +1232,8 @@
         const aiMode = local && localMode === "AI";
         elements.newGameBtn.disabled = busy || !local;
         elements.undoBtn.disabled = busy || !local || !state || state.history.length === 0;
+        elements.drawBtn.disabled = busy || !local || !playing;
+        elements.toolbarDrawBtn.disabled = busy || !playing || mode === "ROOM";
         elements.resignRedBtn.disabled = busy || !pvp || !playing;
         elements.resignBlackBtn.disabled = busy || !pvp || !playing;
         elements.aiResignBtn.disabled = busy || !aiMode || !playing;

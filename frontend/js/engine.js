@@ -838,6 +838,13 @@
         return toView(game);
     }
 
+    function draw(game) {
+        if (game.status !== "PLAYING") { return game; }
+        game.status = "DRAW";
+        game.resultReason = "双方议和";
+        return toView(game);
+    }
+
     function rebuildFromHistory(gameId, history, resultReason) {
         const grid = initialGrid();
         const rebuilt = [];
@@ -944,6 +951,10 @@
         resign: function (view, side) {
             const game = internalize(view);
             return resign(game, side);
+        },
+        draw: function (view) {
+            const game = internalize(view);
+            return draw(game);
         },
         aiMove: function (view, depth) {
             const game = internalize(view);
