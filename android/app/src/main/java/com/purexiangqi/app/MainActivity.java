@@ -13,6 +13,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 注册局域网联机原生插件（TCP 服务端/客户端 + UDP 组播发现）
+        registerPlugin(LanPlugin.class);
         // 沉浸式：内容延伸到系统栏下方，再按真实安全区给内容容器加内边距，
         // 避免顶部状态栏、底部手势条与 App 按钮重叠（华为/小米全面屏手势机型）。
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);

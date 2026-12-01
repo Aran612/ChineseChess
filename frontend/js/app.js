@@ -10,6 +10,7 @@
         gameScreen: document.getElementById("gameScreen"),
         homeAiBtn: document.getElementById("homeAiBtn"),
         homePvpBtn: document.getElementById("homePvpBtn"),
+        homeLanBtn: document.getElementById("homeLanBtn"),
         homeRoomBtn: document.getElementById("homeRoomBtn"),
         backHomeBtn: document.getElementById("backHomeBtn"),
         gameTitle: document.getElementById("gameTitle"),
@@ -41,8 +42,21 @@
         aiDepth: document.getElementById("aiDepth"),
         exportBtn: document.getElementById("exportBtn"),
         modeLocalBtn: document.getElementById("modeLocalBtn"),
+        modeLanBtn: document.getElementById("modeLanBtn"),
         modeRoomBtn: document.getElementById("modeRoomBtn"),
         localControls: document.getElementById("localControls"),
+        lanControls: document.getElementById("lanControls"),
+        lanEntry: document.getElementById("lanEntry"),
+        lanCreateBtn: document.getElementById("lanCreateBtn"),
+        lanScanBtn: document.getElementById("lanScanBtn"),
+        lanRooms: document.getElementById("lanRooms"),
+        lanHostInput: document.getElementById("lanHostInput"),
+        lanPortInput: document.getElementById("lanPortInput"),
+        lanJoinBtn: document.getElementById("lanJoinBtn"),
+        lanStatus: document.getElementById("lanStatus"),
+        lanUndoBtn: document.getElementById("lanUndoBtn"),
+        lanResignBtn: document.getElementById("lanResignBtn"),
+        lanLeaveBtn: document.getElementById("lanLeaveBtn"),
         roomControls: document.getElementById("roomControls"),
         roomEntry: document.getElementById("roomEntry"),
         createRoomBtn: document.getElementById("createRoomBtn"),
@@ -105,6 +119,16 @@
     let lastSseAt = 0;
     let lastStateVersion = -1;
     let undoRequest = null;
+    let lanRole = null;
+    let lanConnected = false;
+    let lanHosting = false;
+    let lanScanning = false;
+    let lanRoomName = "";
+    let lanPort = 0;
+    let lanUndoState = null;
+    let lanDrawState = null;
+    let lanRooms = [];
+    let lanAnnounceTimer = 0;
     let mode = "LOCAL";
     let localMode = "PVP";
     let playerSide = "RED";
@@ -125,6 +149,7 @@
         boardView.onCell = handleCell;
         replayBoardView = new window.XiangqiBoard(elements.replayBoard);
         bindActions();
+        bindLanEvents();
         try {
             elements.serverUrlInput.value = window.localStorage.getItem("xiangqi.server") || "";
         } catch (error) {
@@ -153,6 +178,7 @@
     function bindActions() {
         elements.homeAiBtn.addEventListener("click", () => enterGame("AI"));
         elements.homePvpBtn.addEventListener("click", () => enterGame("PVP"));
+        elements.homeLanBtn.addEventListener("click", () => enterGame("LAN"));
         elements.homeRoomBtn.addEventListener("click", () => enterGame("ROOM"));
         elements.backHomeBtn.addEventListener("click", showHome);
         elements.menuBtn.addEventListener("click", toggleDrawer);
@@ -161,13 +187,17 @@
         elements.toolbarUndoBtn.addEventListener("click", () => {
             if (mode === "ROOM") {
                 handleRoomUndo();
+            } else if (mode === "LAN") {
+                lanUndo();
             } else {
                 undoMove();
             }
         });
         elements.toolbarDrawBtn.addEventListener("click", () => {
             if (mode === "ROOM") {
-                showToast("联网对战暂不支持求和");
+                showToast("远程对战暂不支持求和");
+            } else if (mode === "LAN") {
+                lanDraw();
             } else {
                 drawLocal();
             }
@@ -199,6 +229,7 @@
         });
         elements.exportBtn.addEventListener("click", exportNotation);
         elements.modeLocalBtn.addEventListener("click", () => switchMode("LOCAL"));
+        elements.modeLanBtn.addEventListener("click", () => switchMode("LAN"));
         elements.modeRoomBtn.addEventListener("click", () => switchMode("ROOM"));
         elements.createRoomBtn.addEventListener("click", createRoom);
         elements.joinRoomBtn.addEventListener("click", () => {
@@ -220,11 +251,22 @@
         elements.roomResignBtn.addEventListener("click", resignRoom);
         elements.leaveRoomBtn.addEventListener("click", leaveRoom);
 
+        elements.lanCreateBtn.addEventListener("click", lanCreateRoom);
+        elements.lanScanBtn.addEventListener("click", lanToggleScan);
+        elements.lanJoinBtn.addEventListener("click", lanManualJoin);
+        elements.lanUndoBtn.addEventListener("click", lanUndo);
+        elements.lanResignBtn.addEventListener("click", lanResign);
+        elements.lanLeaveBtn.addEventListener("click", lanLeave);
+
         elements.replayCloseBtn.addEventListener("click", () => elements.replayDialog.close());
         elements.resultAgainBtn.addEventListener("click", () => {
             elements.resultDialog.close();
             if (mode === "ROOM") {
                 showToast("联网房间请通过房间操作重开");
+                return;
+            }
+            if (mode === "LAN") {
+                showToast("局域网对局请通过房间操作重开");
                 return;
             }
             createNewGame(false);
@@ -249,6 +291,7 @@
 
     function showHome() {
         closeRoomStream();
+        lanTeardown();
         elements.gameScreen.classList.add("hidden");
         elements.homeScreen.classList.remove("hidden");
     }
@@ -413,7 +456,13 @@
             showGame();
             return;
         }
+        if (target === "LAN") {
+            switchMode("LAN");
+            showGame();
+            return;
+        }
         closeRoomStream();
+        lanTeardown();
         mode = "LOCAL";
         localMode = target === "AI" ? "AI" : "PVP";
         selected = null;
@@ -425,8 +474,11 @@
 
     function updateGameTitle() {
         if (mode === "ROOM") {
-            elements.gameTitle.textContent = "远程对弈";
+            elements.gameTitle.textContent = "远程对战";
             elements.gameSubtitle.textContent = "房间码联机 · 实时对战";
+        } else if (mode === "LAN") {
+            elements.gameTitle.textContent = "局域网对战";
+            elements.gameSubtitle.textContent = "同一 WiFi · 自动发现";
         } else if (localMode === "AI") {
             elements.gameTitle.textContent = "人机对战";
             elements.gameSubtitle.textContent = "你执" + (playerSide === "RED" ? "红" : "黑") + " · AI 对手";
@@ -442,31 +494,47 @@
         }
         if (next === "LOCAL") {
             closeRoomStream();
+            lanTeardown();
             mode = "LOCAL";
             selected = null;
             updateModeUi();
             loadLocalGame();
             return;
         }
-        mode = "ROOM";
-        selected = null;
-        updateModeUi();
-        if (room) {
-            refreshRoomState();
-            openRoomStream();
-        } else {
-            state = null;
-            render();
+        if (next === "ROOM") {
+            lanTeardown();
+            mode = "ROOM";
+            selected = null;
+            updateModeUi();
+            if (room) {
+                refreshRoomState();
+                openRoomStream();
+            } else {
+                state = null;
+                render();
+            }
+            return;
         }
+        // LAN
+        closeRoomStream();
+        mode = "LAN";
+        selected = null;
+        if (!lanConnected) {
+            state = null;
+        }
+        render();
     }
 
     function updateModeUi() {
         elements.modeLocalBtn.classList.toggle("is-active", mode === "LOCAL");
+        elements.modeLanBtn.classList.toggle("is-active", mode === "LAN");
         elements.modeRoomBtn.classList.toggle("is-active", mode === "ROOM");
         elements.localControls.classList.toggle("hidden", mode !== "LOCAL");
+        elements.lanControls.classList.toggle("hidden", mode !== "LAN");
         elements.roomControls.classList.toggle("hidden", mode !== "ROOM");
         updateLocalModeUi();
         updateRoomPanel();
+        updateLanPanel();
         renderButtons();
     }
 
@@ -565,6 +633,9 @@
         try {
             if (mode === "ROOM") {
                 applyRoomView(await window.XiangqiApi.roomMove(room.code, room.token, from, to));
+            } else if (mode === "LAN") {
+                applyGameView(window.XiangqiEngine.move(state, from, to));
+                lanSend({ type: "move", from: from, to: to });
             } else {
                 applyGameView(window.XiangqiEngine.move(state, from, to));
             }
@@ -960,6 +1031,474 @@
         showToast(copied ? "邀请链接已复制" : "邀请链接：" + text);
     }
 
+    /* ==================== 局域网对战 ==================== */
+
+    function lanSend(data) {
+        window.XiangqiLan.send(data).catch((e) =>
+            showToast("发送失败：" + (e && e.message ? e.message : "未知")));
+    }
+
+    function bindLanEvents() {
+        if (!window.XiangqiLan || !window.XiangqiLan.on) {
+            return;
+        }
+        window.XiangqiLan.on("data", (payload) => {
+            let msg = null;
+            try {
+                msg = JSON.parse(payload.data);
+            } catch (error) {
+                return;
+            }
+            handleLanMessage(msg);
+        });
+        window.XiangqiLan.on("connected", () => {
+            // 加入者连上房主后主动发起 join，等待房主回复 start
+            if (!lanHosting) {
+                lanSend({ type: "join", name: "棋友", version: window.XiangqiLan.PROTOCOL_VERSION });
+            }
+        });
+        window.XiangqiLan.on("serverClientConnected", () => {
+            if (lanHosting) {
+                lanConnected = true;
+                updateLanPanel();
+            }
+        });
+        window.XiangqiLan.on("disconnected", () => {
+            if (!lanConnected && !lanHosting) {
+                return;
+            }
+            lanConnected = false;
+            lanUndoState = null;
+            lanDrawState = null;
+            if (lanHosting) {
+                showToast("对方已断开，等待新的加入者");
+            } else {
+                lanRole = null;
+                showToast("与房主断开连接");
+            }
+            state = null;
+            render();
+            updateLanPanel();
+        });
+        window.XiangqiLan.on("discovery", handleLanDiscovery);
+        window.XiangqiLan.on("error", (payload) => {
+            showToast("网络错误：" + (payload.message || "未知"));
+        });
+    }
+
+    function handleLanMessage(msg) {
+        if (!msg || typeof msg.type !== "string") {
+            return;
+        }
+        switch (msg.type) {
+            case "join":
+                if (!lanHosting) {
+                    return;
+                }
+                lanConnected = true;
+                lanUndoState = null;
+                lanDrawState = null;
+                applyGameView(window.XiangqiEngine.newGame());
+                lanSend({
+                    type: "start",
+                    side: "BLACK",
+                    name: lanRoomName,
+                    version: window.XiangqiLan.PROTOCOL_VERSION
+                });
+                updateLanPanel();
+                break;
+            case "start":
+                if (lanHosting) {
+                    return;
+                }
+                lanRole = msg.side || "BLACK";
+                lanConnected = true;
+                lanUndoState = null;
+                lanDrawState = null;
+                applyGameView(window.XiangqiEngine.newGame());
+                updateLanPanel();
+                break;
+            case "move":
+                if (!lanConnected || !state) {
+                    return;
+                }
+                try {
+                    applyGameView(window.XiangqiEngine.move(state, msg.from, msg.to));
+                } catch (error) {
+                    showToast("同步失败：" + error.message);
+                }
+                break;
+            case "undo":
+                lanUndoState = "RECEIVED";
+                updateLanPanel();
+                showToast("对方请求悔棋");
+                break;
+            case "undo-accept":
+                lanUndoState = null;
+                applyGameView(window.XiangqiEngine.undo(state));
+                updateLanPanel();
+                showToast("对方同意悔棋");
+                break;
+            case "undo-reject":
+                lanUndoState = null;
+                updateLanPanel();
+                showToast("对方拒绝悔棋");
+                break;
+            case "resign":
+                if (!lanConnected || !state) {
+                    return;
+                }
+                applyGameView(window.XiangqiEngine.resign(state, msg.side));
+                break;
+            case "draw":
+                lanDrawState = "RECEIVED";
+                updateLanPanel();
+                showToast("对方请求和棋");
+                break;
+            case "draw-accept":
+                lanDrawState = null;
+                applyGameView(window.XiangqiEngine.draw(state));
+                updateLanPanel();
+                showToast("和棋达成");
+                break;
+            case "draw-reject":
+                lanDrawState = null;
+                updateLanPanel();
+                showToast("对方拒绝和棋");
+                break;
+            case "leave":
+                showToast("对方已离开房间");
+                lanConnected = false;
+                lanUndoState = null;
+                lanDrawState = null;
+                if (lanHosting) {
+                    state = null;
+                } else {
+                    lanRole = null;
+                    state = null;
+                }
+                render();
+                updateLanPanel();
+                break;
+        }
+    }
+
+    function handleLanDiscovery(payload) {
+        if (!lanScanning || !payload.from || !payload.data) {
+            return;
+        }
+        let msg = null;
+        try {
+            msg = JSON.parse(payload.data);
+        } catch (error) {
+            return;
+        }
+        if (msg.type !== "xiangqi-lan" || !msg.port) {
+            return;
+        }
+        const key = payload.from + ":" + msg.port;
+        if (lanRooms.some((r) => r.key === key)) {
+            return;
+        }
+        lanRooms.push({
+            key: key,
+            name: msg.name || "对局",
+            ip: payload.from,
+            port: msg.port
+        });
+        renderLanRooms();
+    }
+
+    function renderLanRooms() {
+        elements.lanRooms.textContent = "";
+        if (lanRooms.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "history-empty";
+            empty.textContent = lanScanning ? "正在扫描…" : "暂无可用房间";
+            elements.lanRooms.appendChild(empty);
+            return;
+        }
+        lanRooms.forEach((entry) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "record-item lan-room-item";
+            const title = document.createElement("span");
+            title.className = "record-title";
+            title.textContent = entry.name;
+            const meta = document.createElement("span");
+            meta.className = "record-meta";
+            meta.textContent = entry.ip + " · 端口 " + entry.port;
+            btn.appendChild(title);
+            btn.appendChild(meta);
+            btn.addEventListener("click", () => lanJoin(entry.ip, entry.port));
+            elements.lanRooms.appendChild(btn);
+        });
+    }
+
+    function generateLanRoomName() {
+        return "棋局" + (100 + Math.floor(Math.random() * 900));
+    }
+
+    function lanAnnounce() {
+        if (!lanHosting || !lanPort) {
+            return;
+        }
+        window.XiangqiLan.announce({
+            type: "xiangqi-lan",
+            name: lanRoomName,
+            port: lanPort,
+            version: window.XiangqiLan.PROTOCOL_VERSION
+        }).catch(() => {});
+    }
+
+    async function lanCreateRoom() {
+        if (busy || mode !== "LAN" || lanHosting || lanConnected) {
+            return;
+        }
+        if (!window.XiangqiLan.available()) {
+            showToast("当前环境不支持局域网对战，请在 App 内使用");
+            return;
+        }
+        setBusy(true);
+        try {
+            const port = await window.XiangqiLan.startServer(0);
+            lanHosting = true;
+            lanConnected = false;
+            lanRole = "RED";
+            lanPort = port;
+            lanRoomName = generateLanRoomName();
+            lanUndoState = null;
+            lanDrawState = null;
+            state = null;
+            render();
+            window.clearInterval(lanAnnounceTimer);
+            lanAnnounceTimer = window.setInterval(lanAnnounce, 2000);
+            lanAnnounce();
+            showToast("房间已创建，正在等待加入…");
+        } catch (error) {
+            showToast(error.message);
+        } finally {
+            setBusy(false);
+        }
+        updateLanPanel();
+    }
+
+    async function lanToggleScan() {
+        if (lanScanning) {
+            await window.XiangqiLan.stopDiscovery().catch(() => {});
+            lanScanning = false;
+            lanRooms = [];
+            renderLanRooms();
+            updateLanPanel();
+            return;
+        }
+        if (!window.XiangqiLan.available()) {
+            showToast("当前环境不支持局域网对战，请在 App 内使用");
+            return;
+        }
+        try {
+            lanRooms = [];
+            renderLanRooms();
+            await window.XiangqiLan.startDiscovery();
+            lanScanning = true;
+            showToast("正在扫描局域网房间…");
+        } catch (error) {
+            showToast(error.message);
+        }
+        updateLanPanel();
+    }
+
+    function lanManualJoin() {
+        if (busy || mode !== "LAN" || lanConnected) {
+            return;
+        }
+        const host = elements.lanHostInput.value.trim();
+        const port = Number(elements.lanPortInput.value.trim());
+        if (!host) {
+            showToast("请输入对方 IP 地址");
+            return;
+        }
+        if (!port || port <= 0 || port > 65535) {
+            showToast("请输入有效端口");
+            return;
+        }
+        lanJoin(host, port);
+    }
+
+    async function lanJoin(host, port) {
+        if (busy || mode !== "LAN" || lanConnected) {
+            return;
+        }
+        if (!window.XiangqiLan.available()) {
+            showToast("当前环境不支持局域网对战，请在 App 内使用");
+            return;
+        }
+        setBusy(true);
+        showLoading(true, "正在加入房间…");
+        try {
+            if (lanScanning) {
+                await window.XiangqiLan.stopDiscovery().catch(() => {});
+                lanScanning = false;
+                lanRooms = [];
+                renderLanRooms();
+            }
+            lanHosting = false;
+            lanRole = "BLACK";
+            await window.XiangqiLan.connect(host, port);
+            showToast("已连接，等待房主开始…");
+        } catch (error) {
+            showToast(error.message);
+            lanRole = null;
+        } finally {
+            showLoading(false);
+            setBusy(false);
+        }
+        updateLanPanel();
+    }
+
+    function lanUndo() {
+        if (busy || !lanConnected || !state || state.status !== "PLAYING") {
+            return;
+        }
+        if (lanUndoState === "RECEIVED") {
+            if (!window.confirm("对方请求悔棋，是否同意？")) {
+                lanSend({ type: "undo-reject" });
+                lanUndoState = null;
+                updateLanPanel();
+                return;
+            }
+            lanSend({ type: "undo-accept" });
+            lanUndoState = null;
+            applyGameView(window.XiangqiEngine.undo(state));
+            updateLanPanel();
+            return;
+        }
+        if (lanUndoState === "SENT") {
+            showToast("已请求悔棋，等待对方同意");
+            return;
+        }
+        if (!window.confirm("请求悔棋？需对方同意后生效")) {
+            return;
+        }
+        lanSend({ type: "undo" });
+        lanUndoState = "SENT";
+        updateLanPanel();
+    }
+
+    function lanDraw() {
+        if (busy || !lanConnected || !state || state.status !== "PLAYING") {
+            return;
+        }
+        if (lanDrawState === "RECEIVED") {
+            if (!window.confirm("对方请求和棋，是否同意？")) {
+                lanSend({ type: "draw-reject" });
+                lanDrawState = null;
+                updateLanPanel();
+                return;
+            }
+            lanSend({ type: "draw-accept" });
+            lanDrawState = null;
+            applyGameView(window.XiangqiEngine.draw(state));
+            updateLanPanel();
+            return;
+        }
+        if (lanDrawState === "SENT") {
+            showToast("已请求和棋，等待对方同意");
+            return;
+        }
+        if (!window.confirm("请求和棋？需对方同意后生效")) {
+            return;
+        }
+        lanSend({ type: "draw" });
+        lanDrawState = "SENT";
+        updateLanPanel();
+    }
+
+    function lanResign() {
+        if (busy || !lanConnected || !state || state.status !== "PLAYING" || !lanRole) {
+            return;
+        }
+        if (!window.confirm("确认认输？")) {
+            return;
+        }
+        lanSend({ type: "resign", side: lanRole });
+        applyGameView(window.XiangqiEngine.resign(state, lanRole));
+    }
+
+    function lanLeave() {
+        if (!lanConnected && !lanHosting) {
+            return;
+        }
+        if (!window.confirm("离开当前房间？")) {
+            return;
+        }
+        if (lanConnected) {
+            lanSend({ type: "leave" });
+        }
+        lanTeardown();
+        state = null;
+        render();
+        updateLanPanel();
+        showToast("已离开房间");
+    }
+
+    function lanTeardown() {
+        if (lanAnnounceTimer) {
+            window.clearInterval(lanAnnounceTimer);
+            lanAnnounceTimer = 0;
+        }
+        if (lanScanning) {
+            window.XiangqiLan.stopDiscovery().catch(() => {});
+            lanScanning = false;
+        }
+        if (lanConnected) {
+            window.XiangqiLan.disconnect().catch(() => {});
+        }
+        if (lanHosting) {
+            window.XiangqiLan.stopServer().catch(() => {});
+        }
+        lanHosting = false;
+        lanConnected = false;
+        lanRole = null;
+        lanPort = 0;
+        lanRoomName = "";
+        lanUndoState = null;
+        lanDrawState = null;
+        lanRooms = [];
+        renderLanRooms();
+    }
+
+    function updateLanPanel() {
+        if (elements.lanEntry) {
+            elements.lanEntry.classList.toggle("hidden", lanConnected || lanHosting);
+        }
+        if (elements.lanScanBtn) {
+            elements.lanScanBtn.textContent = lanScanning ? "停止扫描" : "扫描房间";
+        }
+        if (elements.lanStatus) {
+            if (lanHosting && lanConnected) {
+                elements.lanStatus.textContent = "房间 " + lanRoomName + " · 执红（先手） · 已连接";
+            } else if (lanHosting) {
+                elements.lanStatus.textContent = "房间 " + lanRoomName + " · 执红（先手） · 等待加入…";
+            } else if (lanConnected && lanRole) {
+                elements.lanStatus.textContent = "已加入 · 执黑（后手） · 对局中";
+            } else if (lanScanning) {
+                elements.lanStatus.textContent = "正在扫描局域网房间…";
+            } else {
+                elements.lanStatus.textContent = "尚未创建或加入房间";
+            }
+        }
+        if (elements.lanUndoBtn) {
+            if (lanUndoState === "SENT") {
+                elements.lanUndoBtn.textContent = "已请求悔棋";
+            } else if (lanUndoState === "RECEIVED") {
+                elements.lanUndoBtn.textContent = "同意悔棋";
+            } else {
+                elements.lanUndoBtn.textContent = "悔棋";
+            }
+        }
+    }
+
     /* ==================== 状态应用与渲染 ==================== */
 
     function applyGameView(view) {
@@ -1073,6 +1612,20 @@
                 return;
             }
         }
+        if (mode === "LAN") {
+            if (!lanConnected) {
+                return;
+            }
+            if (lanRole !== state.turn) {
+                const own = state.pieces.find((piece) =>
+                    piece.row === position.row && piece.col === position.col
+                    && piece.side === lanRole);
+                if (own) {
+                    showToast("还没轮到你走棋");
+                }
+                return;
+            }
+        }
         if (mode === "LOCAL" && localMode === "AI" && state.turn !== playerSide) {
             showToast("轮到 AI 行棋");
             return;
@@ -1124,7 +1677,8 @@
     function renderTurnStrip() {
         elements.turnStrip.classList.remove("red", "black", "is-check");
         if (!state) {
-            elements.turnText.textContent = mode === "ROOM" ? "等待进入房间" : "正在连接…";
+            elements.turnText.textContent = mode === "ROOM" ? "等待进入房间"
+                : (mode === "LAN" ? "等待局域网对局" : "正在连接…");
             return;
         }
         elements.turnStrip.classList.add(state.turn === "RED" ? "red" : "black");
@@ -1138,7 +1692,8 @@
 
     function renderPanels() {
         if (!state) {
-            elements.statusLine.textContent = mode === "ROOM" ? "请创建或加入房间" : "正在连接服务器…";
+            elements.statusLine.textContent = mode === "ROOM" ? "请创建或加入房间"
+                : (mode === "LAN" ? "请创建或加入局域网房间" : "正在连接服务器…");
             elements.statusLine.className = "status-line";
             elements.resultLine.textContent = "";
         } else if (state.status === "PLAYING") {
@@ -1164,6 +1719,8 @@
         elements.stepCounter.textContent = (state ? state.ply : 0) + "步";
         if (mode === "ROOM") {
             elements.modeText.textContent = room ? "联网 · " + roleLabel(room.role) : "联网待加入";
+        } else if (mode === "LAN") {
+            elements.modeText.textContent = lanRole ? "局域网 · " + roleLabel(lanRole) : "局域网待加入";
         } else if (localMode === "AI") {
             elements.modeText.textContent = "人机 · 你执" + (playerSide === "RED" ? "红" : "黑");
         } else {
@@ -1172,6 +1729,12 @@
     }
 
     function roomHint() {
+        if (mode === "LAN") {
+            if (!lanConnected || !lanRole) {
+                return "";
+            }
+            return lanRole === state.turn ? "轮到你走棋" : "等待对方走棋";
+        }
         if (mode !== "ROOM" || !room) {
             return "";
         }
@@ -1230,10 +1793,12 @@
         const local = mode === "LOCAL";
         const pvp = local && localMode === "PVP";
         const aiMode = local && localMode === "AI";
+        const lan = mode === "LAN";
         elements.newGameBtn.disabled = busy || !local;
         elements.undoBtn.disabled = busy || !local || !state || state.history.length === 0;
         elements.drawBtn.disabled = busy || !local || !playing;
-        elements.toolbarDrawBtn.disabled = busy || !playing || mode === "ROOM";
+        elements.toolbarDrawBtn.disabled = busy || !playing || mode === "ROOM"
+            || (lan && !lanConnected);
         elements.resignRedBtn.disabled = busy || !pvp || !playing;
         elements.resignBlackBtn.disabled = busy || !pvp || !playing;
         elements.aiResignBtn.disabled = busy || !aiMode || !playing;
@@ -1245,9 +1810,17 @@
         elements.roomResignBtn.disabled = busy || !room || !room.token || !playing;
         elements.roomUndoBtn.disabled = busy || !room || !room.token || !playing
             || (Boolean(undoRequest) && undoRequest === room.role);
+        elements.lanCreateBtn.disabled = busy || !lan || lanConnected || lanHosting;
+        elements.lanScanBtn.disabled = busy || !lan || lanHosting;
+        elements.lanJoinBtn.disabled = busy || !lan || lanConnected;
+        elements.lanUndoBtn.disabled = busy || !lanConnected || !playing
+            || lanUndoState === "SENT";
+        elements.lanResignBtn.disabled = busy || !lanConnected || !playing;
+        elements.lanLeaveBtn.disabled = busy || (!lanConnected && !lanHosting);
         elements.toolbarUndoBtn.disabled = busy || !state
             || (mode === "LOCAL" ? state.history.length === 0
-                : (!room || !room.token || !playing));
+                : (mode === "ROOM" ? (!room || !room.token || !playing)
+                    : (!lanConnected || !playing)));
     }
 
     function updateRoomPanel() {
@@ -1382,7 +1955,7 @@
         const header = [
             "中国象棋棋谱",
             "对局号：" + state.gameId,
-            "模式：" + (mode === "ROOM" ? "联网对战" : "本地对弈"),
+            "模式：" + (mode === "ROOM" ? "远程对战" : (mode === "LAN" ? "局域网对战" : "本地对弈")),
             "结果：" + resultText(state),
             "步数：" + state.history.length,
             ""

@@ -143,6 +143,10 @@ body {
 }
 
 .home-entry:nth-child(3) .home-entry-icon {
+    background: linear-gradient(160deg, #2f7d6d 0%, #1f5449 100%);
+}
+
+.home-entry:nth-child(4) .home-entry-icon {
     background: linear-gradient(160deg, #2b5d8f 0%, #1c3f63 100%);
 }
 
@@ -904,6 +908,10 @@ body {
     background: rgba(138, 90, 43, 0.1);
 }
 
+.mode-tabs-main {
+    grid-template-columns: repeat(3, 1fr);
+}
+
 .mode-tab {
     appearance: none;
     border: none;
@@ -993,6 +1001,31 @@ body {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
     margin-top: 12px;
+}
+
+/* ---------- 局域网对战 ---------- */
+
+.lan-rooms {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+    margin-top: 10px;
+    scrollbar-width: thin;
+}
+
+.lan-room-item {
+    cursor: pointer;
+}
+
+.lan-join-row {
+    grid-template-columns: minmax(0, 1fr) 84px;
+}
+
+.lan-port-input {
+    text-transform: none;
+    letter-spacing: 1px;
 }
 
 /* ---------- 计时与历史记录 ---------- */

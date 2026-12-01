@@ -30,10 +30,17 @@
                     <span class="home-entry-sub">同屏热座 · 轮流落子</span>
                 </span>
             </button>
+            <button id="homeLanBtn" class="home-entry" type="button">
+                <span class="home-entry-icon">局</span>
+                <span class="home-entry-body">
+                    <span class="home-entry-title">局域网对战</span>
+                    <span class="home-entry-sub">同一 WiFi · 自动发现</span>
+                </span>
+            </button>
             <button id="homeRoomBtn" class="home-entry" type="button">
                 <span class="home-entry-icon">联</span>
                 <span class="home-entry-body">
-                    <span class="home-entry-title">远程对弈</span>
+                    <span class="home-entry-title">远程对战</span>
                     <span class="home-entry-sub">房间码联机 · 实时对战</span>
                 </span>
             </button>
@@ -109,9 +116,10 @@
 
                 <section class="panel">
                     <h2>对战模式</h2>
-                    <div class="mode-tabs">
+                    <div class="mode-tabs mode-tabs-main">
                         <button id="modeLocalBtn" class="mode-tab is-active" type="button">本地对弈</button>
-                        <button id="modeRoomBtn" class="mode-tab" type="button">联网对战</button>
+                        <button id="modeLanBtn" class="mode-tab" type="button">局域网对战</button>
+                        <button id="modeRoomBtn" class="mode-tab" type="button">远程对战</button>
                     </div>
 
                     <div class="mode-body" id="localControls">
@@ -151,6 +159,33 @@
                         </div>
                         <div class="resign-group hidden" id="aiResignGroup">
                             <button id="aiResignBtn" class="btn ghost" type="button">认输</button>
+                        </div>
+                    </div>
+
+                    <div class="mode-body hidden" id="lanControls">
+                        <div class="lan-entry" id="lanEntry">
+                            <div class="actions">
+                                <button id="lanCreateBtn" class="btn primary" type="button">创建房间（执红）</button>
+                                <button id="lanScanBtn" class="btn" type="button">扫描房间</button>
+                            </div>
+                            <div class="lan-rooms" id="lanRooms"></div>
+                            <div class="join-row lan-join-row">
+                                <input id="lanHostInput" class="room-code-input" type="text"
+                                       placeholder="对方 IP，如 192.168.1.5" autocomplete="off" spellcheck="false"
+                                       autocorrect="off" autocapitalize="off" inputmode="decimal">
+                                <input id="lanPortInput" class="room-code-input lan-port-input" type="text"
+                                       placeholder="端口" autocomplete="off" spellcheck="false"
+                                       autocorrect="off" autocapitalize="off" inputmode="numeric">
+                            </div>
+                            <div class="actions">
+                                <button id="lanJoinBtn" class="btn" type="button">手动加入（执黑）</button>
+                            </div>
+                        </div>
+                        <div class="room-status" id="lanStatus">尚未创建或加入房间</div>
+                        <div class="room-actions">
+                            <button id="lanUndoBtn" class="btn ghost" type="button" disabled>悔棋</button>
+                            <button id="lanResignBtn" class="btn ghost" type="button" disabled>认输</button>
+                            <button id="lanLeaveBtn" class="btn ghost" type="button" disabled>离开房间</button>
                         </div>
                     </div>
 
@@ -306,6 +341,7 @@
 <script src="js/engine.js" defer></script>
 <script src="js/sound.js" defer></script>
 <script src="js/board.js" defer></script>
+<script src="js/lan.js" defer></script>
 <script src="js/app.js" defer></script>
 </body>
 </html>
